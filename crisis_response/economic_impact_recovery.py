@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 
@@ -47,7 +47,6 @@ def _(mo):
     - **Spillover Effects:** Humanitarian aid delivered to a "Treated" zone might economically benefit the nearby "Control" zone through shared markets, which can dilute the measured difference between the two.
     - **Sensor Limitations:** Nighttime lights are an excellent proxy for economic activity, but they can be distorted by seasonal factors (like snow or harvest cycles), cloud cover, or heavily damaged electrical grids. Physical reconstruction (like clearing debris) can sometimes happen months before the electricity comes back on.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -60,7 +59,6 @@ def _(mo):
 
     Define our fundamental unit of analysis. Satellite pixels (like nightlights or radar) are aggregated within these shapes to calculate local economic averages. Furthermore, we use the geographic centroid of these polygons to measure the distance to UNDP intervention sites, which dictates whether an area is flagged as "Treated" or "Control.". While there are many public sources of administrative boundaries that one could use for this purpose, we choose the Comprehensive Global Administrative Zones (CGAZ) by geoBoundaries, a standardized dataset of political and dministrative boundaries. This dataset offers two major advantages:  polygon edges are simplified to reduce file sizes, and disputed territories are unified using standard definitions (U.S. Department of State) to prevent overlapping or missing data artifacts. This makes the dataset analysis ready.
     """)
-    return
 
 
 @app.cell
@@ -140,7 +138,6 @@ def _(mo):
 
     Nighttime lights (NTL) data measures how bright the Earth is in the dark using satellite sensors, Suomi NPP (SNPP), NOAA-20, and NOAA-21 a trio of weather and environmental satellites flying in the same polar orbit, spaced out like buses on a route so they scan every spot on Earth at roughly 1:30 AM and 1:30 PM local time. A polar orbit is a satellite path that loops vertically from the North Pole to the South Pole while the Earth spins sideways underneath it, allowing a single satellite to scan the entire planet like peeling an orange in vertical strips. As the satellites enter the range of Ground Satellite Processing Stations located close to poles the images are downlaoded and forwarded as well as processed further into products at the vendors data centeres. For the purpose of this study we will use monthly aggregates directky from NASA Eartaccess platform. This data is processed and disseminated in Hierchical Data Format (.h5) files representiong 10x10 degrees tiles on the ground.
     """)
-    return
 
 
 @app.cell
@@ -248,7 +245,6 @@ def _(mo):
     mo.md(r"""
     - UNDP project sites
     """)
-    return
 
 
 @app.cell
@@ -491,7 +487,6 @@ def _(admin_df, leafmap, sites):
         popup=['site_name', 'output_title'],
     )
     m1
-    return (m1,)
 
 
 @app.cell(hide_code=True)
@@ -499,7 +494,6 @@ def _(mo):
     mo.md(r"""
     ## 3. Geospatial Analysis
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -507,13 +501,12 @@ def _(mo):
     mo.md(r"""
     ## 4. Economic Analysis
     """)
-    return
 
 
 @app.cell
-def _(m1):
-    print(m1.__class__)
-    return
+def _():
+    from osgeo import gdal
+    print(gdal.__version__)
 
 
 if __name__ == "__main__":

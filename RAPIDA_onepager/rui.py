@@ -7,8 +7,10 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    import brambar
-
+    import rapida
+    import pkgutil
+    for mod in pkgutil.iter_modules(rapida.__path__):
+        print(mod.name)
     return (mo,)
 
 

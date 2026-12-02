@@ -45,6 +45,16 @@ def initialized():
     except Exception:
         return False
 
+def ensure_initialized(echo=print):
+    """RAPIDA needs ~/.rapida/config.json (made by `rapida init`); no sign-in is needed for create/assess.
+    -> (ok, message)."""
+    if initialized():
+        return True, "initialised"
+    try:
+        run("init", "--no-input", echo=echo)
+    except Exception as e:
+        return False, f"rapida init failed: {e}"
+    return (True, "initialised") if initialized() else (False, "rapida init did not write ~/.rapida/config.json")
 
 def kind_of(var, operator):
     if operator in ("sum", "count"):

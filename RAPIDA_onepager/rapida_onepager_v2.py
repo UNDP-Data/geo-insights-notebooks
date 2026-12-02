@@ -21,13 +21,16 @@ with app.setup(hide_code=True):
     nb_dir = Path(mo.notebook_dir() or Path(__file__).resolve().parent).resolve()
     helper_dir = nb_dir / "_rapida_onepager"
 
-    # On the platform the repository is a sparse checkout: bring the helper folder in if it is not there yet.
-    if not helper_dir.is_dir() and Path("/workspace/.git").exists() and helper_dir.is_relative_to("/workspace"):
+    if Path("/workspace/.git").exists() and helper_dir.is_relative_to("/workspace"):
+        rel = helper_dir.relative_to("/workspace").as_posix()
+        git = ["git", "-c", "safe.directory=/workspace", "-C", "/workspace"]
         try:
-            subprocess.run(["git", "-C", "/workspace", "sparse-checkout", "add",
-                            helper_dir.relative_to("/workspace").as_posix()], check=True, capture_output=True)
-        except Exception as _ex:
-            print(f"git sparse-checkout add failed: {_ex}", file=sys.stderr)
+            if not helper_dir.is_dir():
+                subprocess.run([*git, "sparse-checkout", "add", rel], check=True, capture_output=True, text=True)
+            subprocess.run([*git, "fetch", "--depth=1", "origin", "main"], check=True, capture_output=True, text=True)
+            subprocess.run([*git, "checkout", "FETCH_HEAD", "--", rel], check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as _ex:
+            print(f"git update failed: {_ex.stderr or _ex}", file=sys.stderr)
 
     if str(nb_dir) not in sys.path:
         sys.path.insert(0, str(nb_dir))

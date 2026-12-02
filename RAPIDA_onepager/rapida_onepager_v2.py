@@ -6,7 +6,6 @@ import marimo
 __generated_with = "0.26.0"
 app = marimo.App(width="medium", app_title="RAPIDA one-pager")
 
-
 with app.setup(hide_code=True):
     import importlib
     import importlib.util
@@ -14,6 +13,7 @@ with app.setup(hide_code=True):
     import sys
     import tempfile
     from pathlib import Path
+    import rapida
 
     import marimo as mo
 
@@ -53,6 +53,7 @@ def _():
 
     def card(text, kind="success"):
         return mo.callout(mo.md(text), kind=kind)
+
     return card, problems, waiting
 
 
@@ -87,7 +88,7 @@ def _():
     _absent = [why for mod, why in OPTIONAL.items() if importlib.util.find_spec(mod) is None]
     (mo.callout(mo.md("**Not installed on this server (optional):**\n\n" + "\n".join(f"- {w}" for w in _absent)),
                 kind="warn") if _absent else None)
-    return A, CRISIS_TYPES, LANGS, R, ROMAN, THEMES, flow, i18n
+    return A, CRISIS_TYPES, LANGS, R, ROMAN, THEMES, flow
 
 
 @app.cell(hide_code=True)
@@ -112,11 +113,10 @@ def _():
 
     Each step opens when the one before it is complete. Changing an earlier step updates everything after it.
     """)
-    return
 
 
 @app.cell(hide_code=True)
-def _(CRISIS_TYPES, flow, LANGS, THEMES):
+def _(CRISIS_TYPES, LANGS, THEMES, flow):
     _e = dict(
         crisis=mo.ui.radio(options={v: k for k, v in CRISIS_TYPES.items()}, value=CRISIS_TYPES["flood"]),
         lang=mo.ui.radio(options={v: k for k, v in LANGS.items()}, value=LANGS["en"], inline=True),
@@ -280,7 +280,17 @@ def _(adm_layer, adm_src, cfg, flow):
 
 
 @app.cell(hide_code=True)
-def _(adm_dataset, adm_form, adm_layer, adm_source_label, adm_src, card, flow, problems, waiting):
+def _(
+    adm_dataset,
+    adm_form,
+    adm_layer,
+    adm_source_label,
+    adm_src,
+    card,
+    flow,
+    problems,
+    waiting,
+):
     mo.stop(adm_form.value is None, waiting("Check the fields and press **Load boundaries**."))
     _v = adm_form.value
     _ds, _ly = adm_layer.value
@@ -299,7 +309,7 @@ def _(adm_dataset, adm_form, adm_layer, adm_source_label, adm_src, card, flow, p
 
 
 @app.cell(hide_code=True)
-def _(adm_info, cfg, flow, ROMAN):
+def _(ROMAN, adm_info, cfg, flow):
     _crisis = cfg["crisis"]
     if _crisis == "admin":
         _e = dict(units=mo.ui.multiselect(options=flow.unit_options(adm_info), full_width=True))
@@ -422,7 +432,6 @@ def _(R, split_info):
             "```\npixi add gdal\npixi add --pypi \"rapida @ git+https://github.com/UNDP-Data/rapida.git\"\n```"),
             kind="warn")
     mo.vstack([mo.md("## 5 · RAPIDA"), _note])
-    return
 
 
 @app.cell(hide_code=True)
@@ -482,7 +491,7 @@ def _(split_info):
 
 
 @app.cell(hide_code=True)
-def _(cfg, flow, R, rapida_btn, rapida_opts, split_info, stat_pick):
+def _(R, cfg, flow, rapida_btn, rapida_opts, split_info, stat_pick):
     _o = rapida_opts.value
     R.ISOLATED = bool(_o["isolated"])
     selection = {c: v for c, v in stat_pick.value.items() if v}
@@ -502,11 +511,19 @@ def _(cfg, flow, R, rapida_btn, rapida_opts, split_info, stat_pick):
     _rows = "\n".join(f"- {'✅' if ok else '▫️'} {t}" for t, ok in rapida_report["rows"])
     mo.vstack(([_run_msg] if _run_msg else []) +
               [mo.md(f"**Project** `{rapida_project}`\n\n{_rows}")])
-    return rapida_project, rapida_report, selection
+    return rapida_report, selection
 
 
 @app.cell(hide_code=True)
-def _(card, flow, problems, rapida_catalog, rapida_opts, rapida_report, selection):
+def _(
+    card,
+    flow,
+    problems,
+    rapida_catalog,
+    rapida_opts,
+    rapida_report,
+    selection,
+):
     mo.stop(not rapida_report["ready"], problems(rapida_report["errors"], "RAPIDA results not ready:"))
     rapida_info = dict(gpkg=rapida_report["gpkg"], year=int(rapida_opts.value["year"]),
                        selected=flow.selected_catalog(rapida_catalog, selection))
@@ -525,7 +542,17 @@ def _(rapida_info):
 
 
 @app.cell(hide_code=True)
-def _(adm_info, card, cfg, flow, hz_info, problems, rapida_info, split_info, want_gdb):
+def _(
+    adm_info,
+    card,
+    cfg,
+    flow,
+    hz_info,
+    problems,
+    rapida_info,
+    split_info,
+    want_gdb,
+):
     with mo.status.spinner(title="Merging RAPIDA results and computing statistics …"):
         try:
             st = flow.compute_stats(cfg, adm_info, hz_info, split_info, rapida_info["gpkg"], rapida_info["selected"],
@@ -773,7 +800,6 @@ def _(
               ([mo.accordion({"Open the HTML page here": mo.iframe(_html.read_text(encoding="utf-8"), height="900px")})]
                if _html else []) +
               [mo.md(f"Also saved on the server in `{cfg['out_dir']}`.")])
-    return (result,)
 
 
 if __name__ == "__main__":

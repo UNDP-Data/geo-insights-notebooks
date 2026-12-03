@@ -78,6 +78,8 @@ def catalog():
     """DataFrame(component, variable, title, operator, kind, unit) and whether it came from RAPIDA itself."""
     rows, live = [], False
     try:
+        if available():
+            ensure_initialized(echo=lambda *a: None)
         from rapida.session import Session
         with Session() as s:
             for comp in sorted(s.get_components()):
@@ -188,9 +190,9 @@ def create_project(name, dest_folder, polygons_path):
         stale = path.with_name(f"{name}_incomplete_{_dt.datetime.now():%H%M%S}")
         path.rename(stale)
         print(f"⚠ {path.name} was left by an unfinished attempt (no rapida.json); moved to {stale.name}")
-    if not initialized():
-        raise RuntimeError("RAPIDA is not initialised / signed in. Run the sign-in cell of the launcher notebook "
-                           "(run_cmd('init', '--no-input')) and try again.")
+    ok, msg = ensure_initialized()
+    if not ok:
+        raise RuntimeError(msg)
     Path(dest_folder).mkdir(parents=True, exist_ok=True)
     try:
         run("create", f"{shlex.quote(name)} {shlex.quote(str(dest_folder))} -p {shlex.quote(str(polygons_path))}")

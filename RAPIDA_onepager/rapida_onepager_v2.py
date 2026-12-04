@@ -14,7 +14,6 @@ with app.setup(hide_code=True):
     import tempfile
     from pathlib import Path
     import rapida
-
     import marimo as mo
 
     # Connect the helper folder _rapida_onepager, which sits next to this notebook.

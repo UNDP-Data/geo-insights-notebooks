@@ -67,7 +67,7 @@ def _(mo):
     import geopandas as gpd
     from pyogrio import read_dataframe, write_dataframe
     import h3.api.basic_int as h3
-    import leafmap
+    from anymap_ts import Map
 
     def fetch_admin_boundaries(bbox: tuple = None, admin_level: int = 0, iso3_country_code:str = None, download_dir:str=None, h3id_precision: int = 7) -> gpd.GeoDataFrame:
         """
@@ -125,10 +125,12 @@ def _(mo):
         _spinner.update("Done")
 
 
-    m = leafmap.Map()
-    m.add_gdf(admin_df, layer_name='admin')
+    m = Map()
+    m.add_basemap("OpenStreetMap")
+    m.add_vector(admin_df, layer_name='admin')
+    m.add_draw_control()
     m
-    return admin_df, gpd, leafmap, myanmar_bbox, myanmar_iso3_country_code, os
+    return Map, admin_df, gpd, myanmar_bbox, myanmar_iso3_country_code, os
 
 
 @app.cell(hide_code=True)
@@ -472,17 +474,10 @@ def _(Path, admin_df, gpd, myanmar_iso3_country_code, pd):
 
 
 @app.cell
-def _(admin_df, leafmap, sites):
-    m1 = leafmap.Map()
-    m1.add_gdf(admin_df, layer_name='admin')
-    m1.add_circle_markers_from_xy(
-        sites,
-        x='lon',
-        y='lat',
-        radius=1,
-        color='red',
-        fill_color='black',
-        fill_opacity=0.0,
+def _(Map, admin_df, sites):
+    m1 = Map()
+    m1.add_vector(admin_df, layer_name='admin')
+    m1.add_vector(sites,
         layer_name='UNDP Sites',
         popup=['site_name', 'output_title'],
     )

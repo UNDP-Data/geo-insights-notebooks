@@ -87,8 +87,16 @@ def _(GPKG, gpd, mo, pyogrio):
 
 
 @app.cell
-def _(BLUE, DARK, FONT, GREY, LINE, LOGO, data_as_of, mo):
+def _(BLUE, DARK, FONT, GREY, LINE, LOGO, Path, data_as_of, mo):
     # ---- Header (shared by all pages) ----
+    import base64
+
+    # find the logo: configured path first, then the usual places
+    _here = mo.notebook_dir() or Path.cwd()
+    _candidates = [LOGO, Path("/app/shared/undp_logo.png"), _here.parent / "shared" / "undp_logo.png",
+                   _here / "undp_logo.png"]
+    _logo_file = next((p for p in _candidates if p and Path(p).exists()), None)
+
     _title = mo.Html(f"""
     <div style="font-family:{FONT};color:{DARK};padding:4px 0 6px 0;">
       <div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:{BLUE};font-weight:700;">
@@ -96,7 +104,15 @@ def _(BLUE, DARK, FONT, GREY, LINE, LOGO, data_as_of, mo):
       <div style="font-size:24px;font-weight:700;margin-top:2px;">
         Yemen: priority governorates for food security programming</div>
     </div>""")
-    _logo = mo.image(src=str(LOGO), height=84) if LOGO.exists() else mo.md("")
+
+    if _logo_file is not None:
+        # embed the image in the page itself (works behind proxies and in HTML exports)
+        _b64 = base64.b64encode(Path(_logo_file).read_bytes()).decode()
+        _mime = "image/jpeg" if Path(_logo_file).suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        _logo = mo.Html(f'<img src="data:{_mime};base64,{_b64}" alt="UNDP" style="height:84px;width:auto;display:block;">')
+    else:
+        _logo = mo.md(f"<span style='font-size:11px;color:{GREY};'>Logo not found: add undp_logo.png to /app/shared</span>")
+
     header = mo.hstack([_title, _logo], justify="space-between", align="start")
     footer = mo.Html(f"""<div style="font-family:{FONT};font-size:11px;color:{GREY};line-height:1.4;
         border-top:1px solid {LINE};padding-top:8px;margin-top:8px;">

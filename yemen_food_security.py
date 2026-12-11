@@ -8,15 +8,18 @@ app = marimo.App(width="medium")
 def _():
     import os
     from pathlib import Path
-
+    import time
     import geopandas as gpd
     import marimo as mo
     import numpy as np
     import pandas as pd
     import plotly.graph_objects as go
     import pyogrio
+    import shutil, tempfile
+    import json
+    from anymap import MapLibreMap
 
-    return Path, go, gpd, mo, np, os, pd, pyogrio
+    return Path, go, gpd, json, mo, np, os, pd, pyogrio, shutil, tempfile, time
 
 
 @app.cell
@@ -27,7 +30,7 @@ def _(Path, mo, os):
                    _base.parent / "shared" / "yemen_priority_index.gpkg",
                    Path("/app/shared/yemen_priority_index.gpkg"),
                    _base / "yemen_priority_index.gpkg"]
-    GPKG = next((Path(p) for p in _candidates if p and Path(p).exists()), Path("/app/shared/yemen_priority_index.gpkg"))
+    GPKG1 = next((Path(p) for p in _candidates if p and Path(p).exists()), Path("/app/shared/yemen_priority_index.gpkg"))
     LOGO = Path(os.environ.get("PRIO_LOGO", str(_base.parent / "shared" / "undp_logo.png")))   # optional
     SUMMARY_URL = os.environ.get("PRIO_SUMMARY_URL", "")                # optional links on page 4
     REPORT_URL = os.environ.get("PRIO_REPORT_URL", "")
@@ -49,7 +52,7 @@ def _(Path, mo, os):
         DIMS,
         EO_RED,
         FONT,
-        GPKG,
+        GPKG1,
         GREY,
         LINE,
         LOGO,
@@ -61,23 +64,34 @@ def _(Path, mo, os):
 
 
 @app.cell
-def _(GPKG, gpd, mo, pyogrio):
-    mo.stop(not GPKG.exists(), mo.callout(mo.md(
-        f"**GeoPackage not found:** `{GPKG}`. Set `PRIO_GPKG` or put the file next to this notebook."), kind="danger"))
+def _(GPKG1, Path, gpd, mo, pyogrio, shutil, tempfile, time):
+    mo.stop(not GPKG1.exists(), mo.callout(mo.md(
+        f"**GeoPackage not found:** `{GPKG1}`. Set `PRIO_GPKG` or put the file next to this notebook."), kind="danger"))
     SIMPLIFY_DEG = 0.01        # ~1 km: plenty for a national map; raise to 0.02 if the page is still slow
+    t = time.perf_counter()
 
     def _light(gdf):
         # fewer points + fewer decimals = a much smaller page; analysis results are unaffected
         import shapely
-        g = gdf.copy()
-        g["geometry"] = g.geometry.simplify(SIMPLIFY_DEG, preserve_topology=True)
-        g["geometry"] = shapely.set_precision(g.geometry.values, 0.0001)
-        return g
+        if (len(gdf) and gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all() and hasattr(shapely, "coverage_simplify")):
 
-    gov = _light(gpd.read_file(GPKG, layer="governorate_priority").to_crs("EPSG:4326"))
-    pts = gpd.read_file(GPKG, layer="governorate_points").to_crs("EPSG:4326")
+                geoms = shapely.coverage_simplify(gdf.geometry.to_numpy(), SIMPLIFY_DEG)
+                return gdf.set_geometry(geoms)
+        return gdf.set_geometry(
+                gdf.geometry.simplify(SIMPLIFY_DEG, preserve_topology=False),
+                #crs=g.crs,
+            )
+    GPKG = Path(tempfile.gettempdir()) / GPKG1.name
+    if not GPKG.exists() or GPKG.stat().st_size != GPKG1.stat().st_size:
+        shutil.copyfile(GPKG1, GPKG)
+
+    gov_raw = gpd.read_file(GPKG, layer="governorate_priority")
+    print(f"read gov: {time.perf_counter() - t:.2f}s"); t = time.perf_counter()
+    gov = _light(gov_raw)
+    print(f"simplify gov: {time.perf_counter() - t:.2f}s"); t = time.perf_counter()
+    pts = gpd.read_file(GPKG, layer="governorate_points")
     _layers = [l[0] for l in pyogrio.list_layers(GPKG)]
-    dfa_lines = _light(gpd.read_file(GPKG, layer="dfa_outline").to_crs("EPSG:4326")) if "dfa_outline" in _layers else None
+    dfa_lines = _light(gpd.read_file(GPKG, layer="dfa_outline")) if "dfa_outline" in _layers else None
     rank_dist = pyogrio.read_dataframe(GPKG, layer="rank_distribution", read_geometry=False)
     factors = pyogrio.read_dataframe(GPKG, layer="factor_importance", read_geometry=False)
     meta = pyogrio.read_dataframe(GPKG, layer="indicator_metadata", read_geometry=False)
@@ -173,69 +187,340 @@ def _(gov_pick, gov_table):
 
 
 @app.cell
-def _(
-    BLUE,
-    EO_RED,
-    FONT,
-    TIERS,
-    TIER_COLOR,
-    dfa_lines,
-    go,
-    np,
-    pts,
-    selected_name,
-    shown,
-):
-    # Map drawn with plain x/y traces (lon/lat): works offline, no basemap or map tiles needed.
-    def _rings(geom):
-        out = []
-        for part in getattr(geom, "geoms", [geom]):
-            if part.geom_type == "Polygon":
-                out.append(part.exterior.coords.xy)
-            elif part.geom_type in ("LineString", "LinearRing"):
-                out.append(part.coords.xy)
-        return out
+def _(BLUE, EO_RED, TIER_COLOR, dfa_lines, json, mo, pts, shown):
+    #import json
+    import anywidget
+    import traitlets
 
-    fig_map = go.Figure()
-    for _, _row in shown.iterrows():
-        _c = TIER_COLOR.get(_row["tier"], "#FFFFFF")
-        for _xs, _ys in _rings(_row.geometry):
-            fig_map.add_trace(go.Scatter(
-                x=list(_xs), y=list(_ys), mode="lines", fill="toself", fillcolor=_c,
-                line=dict(color="white", width=0.8), hoveron="fills", showlegend=False,
-                text=f"<b>{_row['gov_name']}</b><br>{_row['tier']}<br>Index {_row['prio_index']:.0f}", hoverinfo="text"))
-    if dfa_lines is not None:
-        for _, _row in dfa_lines.iterrows():
-            _lon, _lat = [], []
-            for _xs, _ys in _rings(_row.geometry):
-                if len(_xs) < 30:                     # skip tiny islands
-                    continue
-                _lon += list(_xs) + [None]
-                _lat += list(_ys) + [None]
-            fig_map.add_trace(go.Scatter(x=_lon, y=_lat, mode="lines", hoverinfo="skip", name=_row["dfa"],
-                                         line=dict(color="#1B1B1B", width=1.6, dash="solid" if _row["dfa"] == "DFA" else "dash")))
-    for _g in shown.loc[shown["gov_name"] == selected_name, "geometry"]:
-        for _xs, _ys in _rings(_g):
-            fig_map.add_trace(go.Scatter(x=list(_xs), y=list(_ys), mode="lines", line=dict(color=BLUE, width=3.5),
-                                         hoverinfo="skip", showlegend=False))
+
+    def _to_geojson(gdf, cols):
+        sub = gdf[[c for c in cols if c in gdf.columns] + ["geometry"]].copy()
+        if "prio_index" in sub.columns:
+            sub["prio_index"] = sub["prio_index"].round(0).astype("Int64")
+        return json.loads(sub.to_json())
+
+
     _p = pts[pts["gov_pcode"].isin(shown["gov_pcode"]) & (pts["gov_pcode"] != "YE32")]
-    _hi = _p[_p["eo_flag"] == "High"]
-    fig_map.add_trace(go.Scatter(x=_hi.geometry.x, y=_hi.geometry.y - 0.12, mode="markers", hoverinfo="skip",
-                                 marker=dict(symbol="triangle-up", size=11, color=EO_RED, line=dict(color="white", width=1)),
-                                 name="High explosive ordnance hazard"))
-    fig_map.add_trace(go.Scatter(x=_p.geometry.x, y=_p.geometry.y + 0.1, mode="text", text=_p["gov_name"], hoverinfo="skip",
-                                 textfont=dict(size=10, color="#1B1B1B", family=FONT), showlegend=False))
-    for _t in TIERS:                                               # legend entries for tiers
-        fig_map.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=_t,
-                                     marker=dict(symbol="square", size=12, color=TIER_COLOR[_t], line=dict(color="#9AA4B2", width=1))))
-    _main = shown[shown["gov_pcode"] != "YE32"]                    # Socotra kept off the frame
-    _b = _main.total_bounds if len(_main) else shown.total_bounds
-    _ = fig_map.update_xaxes(visible=False, range=[_b[0] - 0.3, _b[2] + 0.3])
-    _ = fig_map.update_yaxes(visible=False, range=[_b[1] - 0.3, _b[3] + 0.3],
-                             scaleanchor="x", scaleratio=1 / np.cos(np.radians((_b[1] + _b[3]) / 2)))
-    _ = fig_map.update_layout(height=520, margin=dict(l=0, r=0, t=0, b=0), font=dict(family=FONT),
-                              legend=dict(orientation="h", y=-0.02, x=0, font=dict(size=11)),
-                              paper_bgcolor="white", plot_bgcolor="white", dragmode=False)
+    _main = shown[shown["gov_pcode"] != "YE32"]
+    _b = _main.total_bounds if len(_main) else (shown.total_bounds if len(shown) else [42.5, 12.5, 54.0, 19.0])
+
+
+    class _YemenMap(anywidget.AnyWidget):
+        _esm = """
+        import maplibregl from "https://esm.sh/maplibre-gl@4.7.1";
+
+        export function render({ model, el }) {
+          const cfg = model.get("cfg");
+
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";
+          el.appendChild(link);
+
+          el.style.width = "100%";
+          el.style.height = "520px";
+
+          const div = document.createElement("div");
+          div.style.cssText = "position:relative;width:100%;height:520px;overflow:hidden;";
+          el.appendChild(div);
+
+          const tip = document.createElement("div");
+          tip.style.cssText = [
+            "position:absolute",
+            "pointer-events:none",
+            "display:none",
+            "z-index:20",
+            `background:${cfg.blue}`,
+            "color:#FFFFFF",
+            "padding:6px 10px",
+            "border-radius:4px",
+            "font-family:'Proxima Nova',Inter,'Segoe UI',Arial,sans-serif",
+            "font-size:12px",
+            "line-height:1.35",
+            "box-shadow:0 2px 6px rgba(0,0,0,0.22)",
+            "white-space:nowrap",
+          ].join(";");
+          div.appendChild(tip);
+
+          let pinned = false;
+          let clickCount = 0;
+
+          function showTip(pt, p) {
+            tip.innerHTML = `<b>${p.gov_name}</b><br>${p.tier}<br>Index ${p.prio_index}`;
+            tip.style.display = "block";
+            const x = pt.x + 14 + tip.offsetWidth > div.clientWidth ? pt.x - tip.offsetWidth - 10 : pt.x + 14;
+            const y = pt.y + 14 + tip.offsetHeight > div.clientHeight ? pt.y - tip.offsetHeight - 10 : pt.y + 14;
+            tip.style.left = `${Math.max(4, x)}px`;
+            tip.style.top = `${Math.max(4, y)}px`;
+          }
+
+          const map = new maplibregl.Map({
+            container: div,
+            style: "https://unpkg.com/@undp-data/style@latest/dist/style.json",
+            bounds: cfg.bounds,
+            fitBoundsOptions: { padding: 20 },
+          });
+
+          map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
+          map.addControl(new maplibregl.FullscreenControl(), "top-right");
+          map.addControl(new maplibregl.ScaleControl({ maxWidth: 100, unit: "metric" }), "bottom-left");
+
+          // Reset-extent button
+          map.addControl({
+            onAdd(m) {
+              this._c = document.createElement("div");
+              this._c.className = "maplibregl-ctrl maplibregl-ctrl-group";
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.title = "Reset view";
+              btn.innerHTML = "&#8962;";
+              btn.style.cssText = "font-size:16px;line-height:29px;font-weight:700;";
+              btn.onclick = () => m.fitBounds(cfg.bounds, { padding: 20 });
+              this._c.appendChild(btn);
+              return this._c;
+            },
+            onRemove() { this._c.remove(); }
+          }, "top-right");
+
+          // Collapsible basemap & layer widget
+          map.addControl({
+            onAdd(m) {
+              const wrap = document.createElement("div");
+              wrap.className = "maplibregl-ctrl";
+              wrap.style.cssText = [
+                "background:#FFFFFF",
+                "border:1px solid #DDE3EA",
+                "border-radius:6px",
+                "box-shadow:0 1px 4px rgba(0,0,0,0.12)",
+                "font-family:'Proxima Nova',Inter,'Segoe UI',Arial,sans-serif",
+                "font-size:12px",
+                "color:#1B1B1B",
+                "overflow:hidden",
+              ].join(";");
+
+              const hdr = document.createElement("button");
+              hdr.type = "button";
+              hdr.textContent = "Layers";
+              hdr.style.cssText = [
+                "display:block",
+                "width:100%",
+                "padding:5px 10px",
+                "border:none",
+                "background:#FFFFFF",
+                "font-weight:700",
+                "font-size:12px",
+                "text-align:left",
+                "cursor:pointer",
+              ].join(";");
+
+              const body = document.createElement("div");
+              body.style.cssText = "display:none;padding:8px 10px;border-top:1px solid #EEF1F5;min-width:155px;";
+
+              hdr.onclick = () => {
+                body.style.display = body.style.display === "none" ? "block" : "none";
+              };
+
+              body.innerHTML = `
+                <div style="font-weight:700;margin-bottom:4px;color:#5A5A5A;font-size:11px;">BASEMAP</div>
+                <label style="display:flex;align-items:center;gap:6px;margin-bottom:3px;cursor:pointer;">
+                  <input type="radio" name="bm-${Date.now()}" value="voyager" checked> Carto Voyager
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;margin-bottom:8px;cursor:pointer;">
+                  <input type="radio" name="bm-${Date.now()}" value="white"> Clean white
+                </label>
+                <div style="font-weight:700;margin-bottom:3px;color:#5A5A5A;font-size:11px;">FILL OPACITY</div>
+                <input type="range" min="0.25" max="1" step="0.05" value="0.80" style="width:100%;margin-bottom:8px;">
+                <div style="font-weight:700;margin-bottom:4px;color:#5A5A5A;font-size:11px;">OVERLAYS</div>
+                ${cfg.dfa ? `<label style="display:flex;align-items:center;gap:6px;margin-bottom:3px;cursor:pointer;">
+                  <input type="checkbox" data-layer="dfa" checked> DFA status
+                </label>` : ""}
+                ${cfg.pts ? `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input type="checkbox" data-layer="eo" checked> EO hazard
+                </label>` : ""}
+              `;
+
+              const radios = body.querySelectorAll("input[type=radio]");
+              const slider = body.querySelector("input[type=range]");
+
+              radios.forEach((r) => {
+                r.onchange = () => {
+                  const isWhite = r.value === "white";
+                  if (m.getLayer("bg-white")) {
+                    m.setLayoutProperty("bg-white", "visibility", isWhite ? "visible" : "none");
+                  }
+                  const op = isWhite ? 1.0 : 0.80;
+                  slider.value = String(op);
+                  if (m.getLayer("govs-fill")) m.setPaintProperty("govs-fill", "fill-opacity", op);
+                };
+              });
+
+              slider.oninput = () => {
+                if (m.getLayer("govs-fill")) {
+                  m.setPaintProperty("govs-fill", "fill-opacity", parseFloat(slider.value));
+                }
+              };
+
+              body.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+                cb.onchange = () => {
+                  const vis = cb.checked ? "visible" : "none";
+                  const targets = cb.dataset.layer === "dfa" ? ["dfa-solid", "dfa-dashed"] : ["eo-markers"];
+                  targets.forEach((id) => {
+                    if (m.getLayer(id)) m.setLayoutProperty(id, "visibility", vis);
+                  });
+                };
+              });
+
+              wrap.appendChild(hdr);
+              wrap.appendChild(body);
+              this._c = wrap;
+              return wrap;
+            },
+            onRemove() { this._c.remove(); }
+          }, "top-left");
+
+          map.on("load", () => {
+            const initialSel = model.get("selected") || cfg.default_selected || "";
+
+            // Toggleable white mask sitting above Voyager tiles and below thematic layers
+            map.addLayer({
+              id: "bg-white",
+              type: "background",
+              layout: { visibility: "none" },
+              paint: { "background-color": "#FFFFFF" },
+            });
+
+            map.addSource("govs", { type: "geojson", data: cfg.govs });
+            map.addLayer({
+              id: "govs-fill",
+              type: "fill",
+              source: "govs",
+              paint: {
+                "fill-color": [
+                  "match", ["get", "tier"],
+                  "Robust priority", cfg.colors["Robust priority"],
+                  "Borderline", cfg.colors["Borderline"],
+                  "Middle group", cfg.colors["Middle group"],
+                  "Lower relative priority", cfg.colors["Lower relative priority"],
+                  "#FFFFFF",
+                ],
+                "fill-opacity": 0.80,
+              },
+            });
+            map.addLayer({
+              id: "govs-border",
+              type: "line",
+              source: "govs",
+              paint: { "line-color": "#FFFFFF", "line-width": 1.0 },
+            });
+            map.addLayer({
+              id: "gov-selected",
+              type: "line",
+              source: "govs",
+              filter: ["==", ["get", "gov_name"], initialSel],
+              paint: { "line-color": cfg.blue, "line-width": 3.5 },
+            });
+
+            model.on("change:selected", () => {
+              const s = model.get("selected") || "";
+              map.setFilter("gov-selected", ["==", ["get", "gov_name"], s]);
+            });
+
+            if (cfg.dfa) {
+              map.addSource("dfa", { type: "geojson", data: cfg.dfa });
+              map.addLayer({
+                id: "dfa-solid",
+                type: "line",
+                source: "dfa",
+                filter: ["==", ["get", "dfa"], "DFA"],
+                paint: { "line-color": "#1B1B1B", "line-width": 1.8 },
+              });
+              map.addLayer({
+                id: "dfa-dashed",
+                type: "line",
+                source: "dfa",
+                filter: ["==", ["get", "dfa"], "Partly DFA"],
+                paint: { "line-color": "#1B1B1B", "line-width": 1.8, "line-dasharray": [3, 2] },
+              });
+            }
+
+            if (cfg.pts) {
+              map.addSource("pts", { type: "geojson", data: cfg.pts });
+              map.addLayer({
+                id: "eo-markers",
+                type: "symbol",
+                source: "pts",
+                filter: ["==", ["get", "eo_flag"], "High"],
+                layout: {
+                  "text-field": "▲",
+                  "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+                  "text-size": 13,
+                  "text-offset": [0, 0.75],
+                  "text-allow-overlap": true,
+                },
+                paint: { "text-color": cfg.eo_red, "text-halo-color": "#FFFFFF", "text-halo-width": 1.8 },
+              });
+              map.addLayer({
+                id: "gov-labels",
+                type: "symbol",
+                source: "pts",
+                layout: {
+                  "text-field": ["get", "gov_name"],
+                  "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+                  "text-size": 11,
+                  "text-offset": [0, -0.55],
+                },
+                paint: { "text-color": "#1B1B1B", "text-halo-color": "#FFFFFF", "text-halo-width": 1.8 },
+              });
+            }
+
+            map.on("mousemove", "govs-fill", (e) => {
+              map.getCanvas().style.cursor = "pointer";
+              if (!pinned) showTip(e.point, e.features[0].properties);
+            });
+            map.on("mouseleave", "govs-fill", () => {
+              map.getCanvas().style.cursor = "";
+              if (!pinned) tip.style.display = "none";
+            });
+            map.on("click", "govs-fill", (e) => {
+              const p = e.features[0].properties;
+              pinned = true;
+              clickCount += 1;
+              map.setFilter("gov-selected", ["==", ["get", "gov_name"], p.gov_name]);
+              showTip(e.point, p);
+              model.set("click_event", { name: p.gov_name, n: clickCount });
+              model.save_changes();
+            });
+            map.on("click", (e) => {
+              const hits = map.queryRenderedFeatures(e.point, { layers: ["govs-fill"] });
+              if (!hits.length) {
+                pinned = false;
+                tip.style.display = "none";
+              }
+            });
+          });
+
+          return () => map.remove();
+        }
+        """
+        cfg = traitlets.Dict().tag(sync=True)
+        selected = traitlets.Unicode("").tag(sync=True)
+        click_event = traitlets.Dict().tag(sync=True)
+
+
+    fig_map = mo.ui.anywidget(
+        _YemenMap(
+            cfg={
+                "govs": _to_geojson(shown, ["gov_name", "gov_pcode", "tier", "prio_index"]),
+                "dfa": _to_geojson(dfa_lines, ["dfa"]) if dfa_lines is not None and len(dfa_lines) else None,
+                "pts": _to_geojson(_p, ["gov_name", "eo_flag"]) if len(_p) else None,
+                "default_selected": shown["gov_name"].iloc[0] if len(shown) else "",
+                "bounds": [[float(_b[0]), float(_b[1])], [float(_b[2]), float(_b[3])]],
+                "colors": TIER_COLOR,
+                "blue": BLUE,
+                "eo_red": EO_RED,
+            }
+        )
+    )
     return (fig_map,)
 
 
